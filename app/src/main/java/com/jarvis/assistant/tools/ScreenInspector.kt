@@ -409,9 +409,8 @@ class ScreenInspector(private val context: Context) {
             val rawDesc = node.contentDescription?.toString().orEmpty()
             val rawHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString().orEmpty() else ""
             val combinedText = rawText.ifBlank { rawDesc }.ifBlank { rawHint }
-                .replace('
-', ' ').replace('
-', ' ').replace(Regex("""\s+"""), " ").trim()
+                .replace('\n', ' ').replace('\r', ' ').replace(Regex("""\s+"""), " ").trim()
+
 
             val interactive = node.isClickable || node.isLongClickable || node.isEditable || node.isCheckable
             if (combinedText.isNotEmpty() && title.isEmpty() && rect.top < screenH / 5) {
