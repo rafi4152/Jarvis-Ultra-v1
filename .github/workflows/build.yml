@@ -10,29 +10,88 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Auto-Extract Any ZIP into Clean Repo Folders
+      - name: Auto-Extract ZIP, Fix Errors & Save Clean Folders
         run: |
           if [ ! -f "gradlew" ]; then
             ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
             if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: Repo-তে কোনো .zip ফাইল বা gradlew পাওয়া যায়নি!"
+              echo "ERROR: কোনো .zip বা gradlew পাওয়া যায়নি!"
               exit 1
             fi
-            echo "Extracting $ZIP_FILE..."
-            unzip -oq "$ZIP_FILE"
+            unzip -oq "$ZIP_FILE" -x ".github/*"
             rm -f "$ZIP_FILE" local.properties
-
-            # নরমাল ফোল্ডার আকারে GitHub-এ সেভ করা (পরে সহজে এডিট করার জন্য)
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add -A
-            if ! git diff --cached --quiet; then
-              git commit -m "chore: auto-extract project folders from $ZIP_FILE"
-              git push || echo "Notice: Auto-push skipped (enable Workflow Read/Write permission if needed)."
-            fi
           fi
 
-      - name: Fetch Offline Vosk Wake Model
+          # পুরোনো v1 কোডের সব সিনট্যাক্স/মিসিং এরর অটো-ফিক্স
+          python3 - <<'PY'
+          import os
+
+          def patch(path, replacements):
+              if not os.path.exists(path):
+                  return
+              s = open(path, 'r', encoding='utf-8').read()
+              for old, new in replacements:
+                  s = s.replace(old, new)
+              open(path, 'w', encoding='utf-8').write(s)
+
+          base = "app/src/main/java/com/jarvis/assistant"
+          patch(f"{base}/service/JarvisForegroundService.kt", [
+              ('else ""Hey Jarvis" শোনার জন্য প্রস্তুত"', 'else "\\"Hey Jarvis\\" শোনার জন্য প্রস্তুত"'),
+          ])
+          patch(f"{base}/ui/orb/OrbState.kt", [
+              ('"প্রস্তুত • ট্যাপ করুন বা "Hey Jarvis" বলুন"', '"প্রস্তুত • ট্যাপ করুন বা \\"Hey Jarvis\\" বলুন"'),
+          ])
+          patch(f"{base}/ui/settings/AccessibilityExplainerView.kt", [
+              ("চালু করুন।\n\n২. এরপর", "চালু করুন।\\n\\n২. এরপর"),
+          ])
+          patch(f"{base}/ui/settings/ApiKeyEntryView.kt", [
+              ('Text("AIzaSy... (লাইন ১)\nAIzaSy... (লাইন ২ - অপশনাল)"', 'Text("AIzaSy... (লাইন ১)\\nAIzaSy... (লাইন ২ - অপশনাল)"'),
+              ('else "$poolText\n$clip"', 'else "$poolText\\n$clip"'),
+          ])
+          patch(f"{base}/ui/settings/DebugConsoleScreen.kt", [
+              ('lastWsStatus}\n"', 'lastWsStatus}\\n"'),
+              ('vadSavePercent}%\n"', 'vadSavePercent}%\\n"'),
+          ])
+          patch(f"{base}/tools/ScreenInspector.kt", [
+              (".replace('\n', ' ').replace('\r', ' ')", ".replace('\\n', ' ').replace('\\r', ' ')"),
+              ('sb.append("[${el.index}] ${el.role} "${el.label}"")', 'sb.append("[${el.index}] ${el.role} \\"${el.label}\\"")'),
+          ])
+
+          prefs = f"{base}/data/JarvisPreferences.kt"
+          if os.path.exists(prefs):
+              s = open(prefs, 'r', encoding='utf-8').read()
+              if 'floatingOverlayFlow' not in s:
+                  s = s.replace(
+                      'private val _idleTimeoutFlow = MutableStateFlow(getIdleTimeoutSec())',
+                      'private val _floatingOverlayFlow = MutableStateFlow(isFloatingOverlayEnabled())\n    val floatingOverlayFlow: StateFlow<Boolean> = _floatingOverlayFlow.asStateFlow()\n\n    private val _floatingOpacityFlow = MutableStateFlow(getFloatingOpacity())\n    val floatingOpacityFlow: StateFlow<Float> = _floatingOpacityFlow.asStateFlow()\n\n    private val _idleTimeoutFlow = MutableStateFlow(getIdleTimeoutSec())'
+                  )
+                  s = s.replace(
+                      'fun getIdleTimeoutSec(): Int',
+                      'fun isFloatingOverlayEnabled(): Boolean = prefs.getBoolean(KEY_FLOATING_OVERLAY, false)\n\n    fun setFloatingOverlayEnabled(enabled: Boolean) {\n        prefs.edit().putBoolean(KEY_FLOATING_OVERLAY, enabled).apply()\n        _floatingOverlayFlow.value = enabled\n    }\n\n    fun getFloatingOpacity(): Float = prefs.getFloat(KEY_FLOATING_OPACITY, 0.88f).coerceIn(0.20f, 1.0f)\n\n    fun setFloatingOpacity(alpha: Float) {\n        val clamped = alpha.coerceIn(0.20f, 1.0f)\n        prefs.edit().putFloat(KEY_FLOATING_OPACITY, clamped).apply()\n        _floatingOpacityFlow.value = clamped\n    }\n\n    fun getIdleTimeoutSec(): Int'
+                  )
+                  s = s.replace(
+                      'private const val KEY_IDLE_TIMEOUT_SEC = "idle_timeout_sec"',
+                      'private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"\n        private const val KEY_FLOATING_OPACITY = "floating_opacity"\n        private const val KEY_IDLE_TIMEOUT_SEC = "idle_timeout_sec"'
+                  )
+                  open(prefs, 'w', encoding='utf-8').write(s)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset -- .github/ 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: extract & auto-fix project folders [skip ci]"
+            git push || true
+          fi
+
+      - name: Fetch Vosk Wake Model (Cached)
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/model-en-us
+          key: vosk-small-en-us-0.15
+
+      - name: Download Vosk If Missing
         run: |
           if [ ! -f "app/src/main/assets/model-en-us/am/final.mdl" ]; then
             curl -fsSL -o vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
@@ -42,35 +101,37 @@ jobs:
             rm -rf vosk.zip vosk-model-small-en-us-0.15
           fi
 
-      - name: Setup JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android 35 SDK & Build Tools
+      - name: Setup Android 35 SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          fi
 
-      - name: Setup Gradle Cache
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build APK
+      - name: Turbo Build APK
         run: |
           rm -f local.properties
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --build-cache --parallel
-          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-Ultra-v2.apk
-          ls -lh Jarvis-Ultra-v2.apk
+          ./gradlew :app:assembleDebug --build-cache --parallel --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-Ultra-latest.apk
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Jarvis-Ultra-v2-APK
-          path: Jarvis-Ultra-v2.apk
-          retention-days: 30
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" Jarvis-Ultra-latest.apk \
+            --title "Jarvis Ultra #$GITHUB_RUN_NUMBER" \
+            --notes "Auto-built fast release APK." \
+            --latest || gh release upload "$TAG" Jarvis-Ultra-latest.apk --clobber
