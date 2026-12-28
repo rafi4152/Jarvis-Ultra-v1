@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis Ultra</string>
+    <string name="accessibility_service_description">Lets Jarvis Ultra read screen elements, perform taps, drags, gestures, text input, and keyboard shortcuts on your device.</string>
+</resources>
