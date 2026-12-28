@@ -1,0 +1,32 @@
+name: Build Jarvis Ultra APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract ZIP & Fetch Vosk Model
+        run: |
+          unzip -oq Jarvis-Ultra-v1*.zip
+          if [ ! -f "app/src/main/assets/model-en-us/am/final.mdl" ]; then
+            curl -L -o vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+            unzip -oq vosk.zip
+            mkdir -p app/src/main/assets/model-en-us
+            cp -rf vosk-model-small-en-us-0.15/* app/src/main/assets/model-en-us/
+            rm -rf vosk.zip vosk-model-small-en-us-0.15
+          fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - run: yes | sdkmanager --licenses > /dev/null || true && sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        run: |
+          rm -f local.properties
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --build-cache --parallel
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-Ultra-v1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-Ultra-v1-APK
+          path: Jarvis-Ultra-v1.apk
