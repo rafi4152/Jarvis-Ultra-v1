@@ -1,17 +1,39 @@
 name: Build Jarvis Ultra APK
 on: [push, workflow_dispatch]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract ZIP & Fetch Vosk Model
+      - name: Auto-Extract Any ZIP into Clean Repo Folders
         run: |
           if [ ! -f "gradlew" ]; then
-            unzip -oq Jarvis-Ultra-v1*.zip
+            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: Repo-তে কোনো .zip ফাইল বা gradlew পাওয়া যায়নি!"
+              exit 1
+            fi
+            echo "Extracting $ZIP_FILE..."
+            unzip -oq "$ZIP_FILE"
+            rm -f "$ZIP_FILE" local.properties
+
+            # নরমাল ফোল্ডার আকারে GitHub-এ সেভ করা (পরে সহজে এডিট করার জন্য)
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: auto-extract project folders from $ZIP_FILE"
+              git push || echo "Notice: Auto-push skipped (enable Workflow Read/Write permission if needed)."
+            fi
           fi
+
+      - name: Fetch Offline Vosk Wake Model
+        run: |
           if [ ! -f "app/src/main/assets/model-en-us/am/final.mdl" ]; then
             curl -fsSL -o vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
             unzip -oq vosk.zip
@@ -32,7 +54,6 @@ jobs:
           SDKMANAGER="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
@@ -44,12 +65,12 @@ jobs:
           rm -f local.properties
           chmod +x gradlew
           ./gradlew :app:assembleDebug --build-cache --parallel
-          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-Ultra-v1.apk
-          ls -lh Jarvis-Ultra-v1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-Ultra-v2.apk
+          ls -lh Jarvis-Ultra-v2.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Jarvis-Ultra-v1-APK
-          path: Jarvis-Ultra-v1.apk
+          name: Jarvis-Ultra-v2-APK
+          path: Jarvis-Ultra-v2.apk
           retention-days: 30
